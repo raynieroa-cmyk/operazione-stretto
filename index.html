@@ -303,7 +303,7 @@ async function start(){
   $('bar').prepend(clockEl);
 
   addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-  info.textContent='Tocca un’unità rossa, poi la destinazione. Premi Avvia.';
+  info.textContent='Versione 2. Tocca un’unità rossa, poi la destinazione. Premi Avvia.';
 
   const v=new THREE.Vector3();
   renderer.setAnimationLoop(()=>{
