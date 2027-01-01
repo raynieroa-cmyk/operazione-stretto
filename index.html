@@ -7,7 +7,7 @@
 <title>Operazione Stretto</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#0d1d2e;color:#eef4f6;font:13px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
-canvas{display:block;touch-action:none}
+canvas{display:block;touch-action:none;position:fixed;top:0;left:0;width:100%;height:100%}
 #top,#bar,.panel{position:fixed;left:6px;right:6px;background:#0b1d2ae6;border-radius:10px;padding:6px 8px;z-index:5}
 #top{top:calc(env(safe-area-inset-top) + 6px)}
 #res{font-weight:700;font-size:12px}#info{margin-top:3px}
@@ -16,25 +16,17 @@ button{min-height:42px;border:0;border-radius:8px;background:#28495c;color:#fff;
 button.on{background:#d8443c}
 .panel{display:none;top:90px;max-height:62vh;overflow:auto;padding:12px}
 .panel button{width:100%;margin-top:6px}
-#mini{position:fixed;right:6px;top:calc(env(safe-area-inset-top) + 70px);width:96px;height:96px;border:2px solid #fff8;border-radius:8px;touch-action:none;z-index:4}
-.lbl{position:fixed;transform:translate(-50%,-50%);pointer-events:none;font-weight:600;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
-.hp{position:fixed;transform:translate(-50%,-100%);pointer-events:none;width:26px;height:4px;background:#000a;border:1px solid #fff9}
-.hp i{display:block;height:100%}
-.hp b{position:absolute;left:28px;top:-5px;font-size:11px;text-shadow:0 0 3px #000}
 small{opacity:.65;font-size:9px;display:block;margin-top:6px}
 </style>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
-</script>
 </head>
 <body>
 <div id="top"><div id="res">Operazione Stretto</div><div id="info">Carico la mappa…</div></div>
-<canvas id="mini" width="192" height="192"></canvas>
+<canvas id="map"></canvas>
 <div id="bar">
 <button id="play">Avvia</button><button id="spd">1x</button><button id="halt">Ferma</button><button id="back">Ritira</button>
 <button id="mis">Missile</button><button id="rec">Recluta</button><button id="top2">Dall’alto</button><button id="menu">Menu</button>
 </div>
 <div class="panel" id="panel"></div>
-<script type="module" src="game.js?v=4"></script>
+<script type="module" src="game.js?v=5"></script>
 </body>
 </html>
