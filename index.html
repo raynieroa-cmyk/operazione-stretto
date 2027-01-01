@@ -6,335 +6,35 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Operazione Stretto</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#06121b;color:#eef4f6;font:13px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1d2e;color:#eef4f6;font:13px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
 canvas{display:block;touch-action:none}
-#info,#bar{position:fixed;left:8px;right:8px;background:#0b1d2acc;border-radius:10px;padding:8px 10px}
-#info{top:calc(env(safe-area-inset-top) + 8px)}
-#bar{bottom:calc(env(safe-area-inset-bottom) + 8px)}
-button{min-height:44px;margin-right:6px;padding:0 14px;border:0;border-radius:8px;background:#28495c;color:#fff;font:600 14px system-ui}
-small{display:block;margin-top:6px;opacity:.7;font-size:10px}
-.lbl{position:fixed;transform:translate(-50%,-100%);pointer-events:none;font-weight:600;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
-#mini{position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 56px);width:110px;height:110px;border:2px solid #fff8;border-radius:8px;touch-action:none}
-.unit{position:fixed;transform:translate(-50%,-50%);pointer-events:none;min-width:28px;height:20px;border:1.5px solid #fff;border-radius:3px;text-align:center;font:700 13px/20px system-ui;box-shadow:0 1px 4px #000a}
-.unit.r{background:#d8443c}.unit.b{background:#2c70dc}.unit.sel{border:3px solid #ffd45c;z-index:2}
-button{margin-bottom:4px}
+#top,#bar,.panel{position:fixed;left:6px;right:6px;background:#0b1d2ae6;border-radius:10px;padding:6px 8px;z-index:5}
+#top{top:calc(env(safe-area-inset-top) + 6px)}
+#res{font-weight:700;font-size:12px}#info{margin-top:3px}
+#bar{bottom:calc(env(safe-area-inset-bottom) + 6px);display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+button{min-height:42px;border:0;border-radius:8px;background:#28495c;color:#fff;font:600 13px system-ui}
+button.on{background:#d8443c}
+.panel{display:none;top:90px;max-height:62vh;overflow:auto;padding:12px}
+.panel button{width:100%;margin-top:6px}
+#mini{position:fixed;right:6px;top:calc(env(safe-area-inset-top) + 70px);width:96px;height:96px;border:2px solid #fff8;border-radius:8px;touch-action:none;z-index:4}
+.lbl{position:fixed;transform:translate(-50%,-50%);pointer-events:none;font-weight:600;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
+.hp{position:fixed;transform:translate(-50%,-100%);pointer-events:none;width:26px;height:4px;background:#000a;border:1px solid #fff9}
+.hp i{display:block;height:100%}
+.hp b{position:absolute;left:28px;top:-5px;font-size:11px;text-shadow:0 0 3px #000}
+small{opacity:.65;font-size:9px;display:block;margin-top:6px}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
 </script>
 </head>
 <body>
-<div id="info">Carico la mappa…</div>
-<canvas id="mini" width="220" height="220"></canvas>
+<div id="top"><div id="res">Operazione Stretto</div><div id="info">Carico la mappa…</div></div>
+<canvas id="mini" width="192" height="192"></canvas>
 <div id="bar">
-<button id="play">Avvia</button><button id="spd">1x</button><button id="halt">Ferma</button><button id="back">Ritira</button><br>
-<button id="reg">Regioni: sì</button><button id="top">Vista dall’alto</button>
-<small>Immagini: Sentinel-2 cloudless 2016 di EOX (dati Copernicus Sentinel modificati), CC BY 4.0. Rilievi: Terrain Tiles su AWS (SRTM e altre fonti).</small>
+<button id="play">Avvia</button><button id="spd">1x</button><button id="halt">Ferma</button><button id="back">Ritira</button>
+<button id="mis">Missile</button><button id="rec">Recluta</button><button id="top2">Dall’alto</button><button id="menu">Menu</button>
 </div>
-<script type="module">
-import * as THREE from 'three';
-import {MapControls} from 'three/addons/controls/MapControls.js';
-
-const info=document.getElementById('info');
-addEventListener('error',e=>info.textContent='Errore: '+e.message);
-
-// Griglia di tasselli: 5x5 a zoom 8
-const X0=211,Y0=108,N=5,SIZE=5,EXAG=5;
-const METERS=156543*Math.cos(24*Math.PI/180)/256*256; // metri per unità di mappa
-
-function loadImg(url){return new Promise((ok,no)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>ok(i);i.onerror=()=>no(new Error('Tassello non scaricato: '+url));i.src=url})}
-async function mosaic(url,zoom){
-  const f=2**(zoom-8),n=N*f,c=document.createElement('canvas');c.width=c.height=n*256;
-  const g=c.getContext('2d',{willReadFrequently:true}),jobs=[];
-  for(let x=0;x<n;x++)for(let y=0;y<n;y++)
-    jobs.push(loadImg(url(zoom,X0*f+x,Y0*f+y)).then(i=>g.drawImage(i,x*256,y*256)));
-  await Promise.all(jobs);return c;
-}
-
-const lonToPx=(lon,w)=>((lon+180)/360*256-X0)/N*w;
-const latToPx=(lat,h)=>{const r=lat*Math.PI/180;return((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*256-Y0)/N*h};
-const pxToLon=(x,w)=>(x/w*N+X0)/256*360-180;
-const pxToLat=(y,h)=>Math.atan(Math.sinh(Math.PI*(1-2*(y/h*N+Y0)/256)))*180/Math.PI;
-
-// [nome, lon, lat, proprietario iniziale]
-const R=[
-['Taipei',121.55,25.05,'b'],['Taoyuan',121.22,24.93,'b'],['Hsinchu',120.99,24.75,'b'],['Miaoli',120.9,24.5,'b'],
-['Taichung',120.7,24.18,'b'],['Changhua',120.5,23.95,'b'],['Chiayi',120.45,23.48,'b'],['Tainan',120.25,23.05,'b'],
-['Kaohsiung',120.35,22.68,'b'],['Pingtung',120.6,22.35,'b'],['Taitung',121.1,22.85,'b'],['Hualien',121.5,23.85,'b'],['Yilan',121.7,24.65,'b'],
-['Penghu',119.6,23.57,'b'],['Kinmen',118.37,24.45,'b'],['Matsu',119.95,26.17,'b'],
-['Xiamen',118.05,24.6,'r'],['Zhangzhou',117.55,24.35,'r'],['Quanzhou',118.5,25.0,'r'],['Putian',119.0,25.45,'r'],
-['Fuzhou',119.25,26.05,'r'],['Ningde',119.5,26.7,'r'],['Longyan',117.05,25.1,'r'],['Sanming',117.65,26.2,'r'],['Shantou',116.9,23.55,'r']
-].map(([name,lon,lat,own])=>({name,lon,lat,own}));
-
-const ISLANDS={Penghu:[119.3,119.8,23.15,23.85],Kinmen:[118.2,118.5,24.38,24.52],Matsu:[119.88,120.05,26.12,26.27]};
-function regionOf(lon,lat){
-  for(const k in ISLANDS){const b=ISLANDS[k];if(lon>b[0]&&lon<b[1]&&lat>b[2]&&lat<b[3])return R.findIndex(r=>r.name===k)}
-  const taiwan=lon>119.9&&lat<25.4;
-  let best=-1,d=1e9;
-  R.forEach((r,i)=>{
-    if(ISLANDS[r.name]||(r.own==='b')!==taiwan)return;
-    const q=((r.lon-lon)*.91)**2+(r.lat-lat)**2;if(q<d){d=q;best=i}
-  });
-  return best;
-}
-
-async function start(){
-  const [dem,sat]=await Promise.all([
-    mosaic((z,x,y)=>`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,8),
-    mosaic((z,x,y)=>`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`,9)
-  ]);
-  const W=dem.width,px=dem.getContext('2d').getImageData(0,0,W,W).data;
-  const H=new Float32Array(W*W),reg=new Int8Array(W*W).fill(-1);
-  for(let i=0;i<W*W;i++){
-    H[i]=px[i*4]*256+px[i*4+1]+px[i*4+2]/256-32768;
-    if(H[i]>0.5)reg[i]=regionOf(pxToLon(i%W,W),pxToLat(i/W|0,W));
-  }
-
-  function blur(src,r){
-    const a=new Float32Array(W*W),b=new Float32Array(W*W);
-    for(const [from,to,step,line] of [[src,a,1,W],[a,b,W,1]])
-      for(let l=0;l<W;l++){
-        let sum=0;const at=k=>Math.max(0,from[l*line+Math.max(0,Math.min(W-1,k))*step]);
-        for(let k=-r;k<=r;k++)sum+=at(k);
-        for(let k=0;k<W;k++){to[l*line+k*step]=sum/(2*r+1);sum+=at(k+r+1)-at(k-r)}
-      }
-    return b;
-  }
-  const soft=blur(H,3);
-
-  // Mare uniforme: le immagini satellitari restano solo sulla terra
-  const mask=document.createElement('canvas');mask.width=mask.height=W;
-  const mg=mask.getContext('2d'),mi=mg.createImageData(W,W);
-  for(let i=0;i<W*W;i++)mi.data[i*4+3]=H[i]>0.5?255:0;
-  mg.putImageData(mi,0,0);
-  const map=document.createElement('canvas');map.width=map.height=sat.width;
-  const sg=map.getContext('2d');
-  sg.drawImage(sat,0,0);
-  sg.globalCompositeOperation='destination-in';sg.drawImage(mask,0,0,map.width,map.height);
-  sg.globalCompositeOperation='destination-over';sg.fillStyle='#173250';sg.fillRect(0,0,map.width,map.height);
-
-  // Bordi della mappa sfumati
-  const FADE=90,fade=(x,y)=>Math.max(0,Math.min(1,Math.min(x,y,W-1-x,W-1-y)/FADE));
-  const al=document.createElement('canvas');al.width=al.height=256;
-  const ag=al.getContext('2d'),ai=ag.createImageData(256,256);
-  for(let i=0;i<65536;i++){const v=255*fade((i%256)*(W-1)/255,(i/256|0)*(W-1)/255);ai.data.set([v,v,v,255],i*4)}
-  ag.putImageData(ai,0,0);
-
-  const renderer=new THREE.WebGLRenderer({antialias:true});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
-  document.body.appendChild(renderer.domElement);
-  const scene=new THREE.Scene();scene.background=new THREE.Color(0x06121b);
-  const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.05,60);
-
-  const SEG=384,geo=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG);geo.rotateX(-Math.PI/2);
-  const pos=geo.attributes.position;
-  const heightAt=(x,y)=>Math.max(0,soft[Math.min(W-1,y|0)*W+Math.min(W-1,x|0)])/METERS*EXAG;
-  for(let i=0;i<pos.count;i++)
-    pos.setY(i,heightAt((pos.getX(i)/SIZE+.5)*(W-1),(pos.getZ(i)/SIZE+.5)*(W-1)));
-  geo.computeVertexNormals();
-
-  const tex=c=>{const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t};
-  const terrain=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:tex(map),alphaMap:new THREE.CanvasTexture(al),transparent:true}));
-  scene.add(terrain,new THREE.AmbientLight(0xffffff,1.4));
-  const sun=new THREE.DirectionalLight(0xfff1dd,2.2);sun.position.set(-3,2,-1);scene.add(sun);
-
-  const over=document.createElement('canvas');over.width=over.height=W;
-  const og=over.getContext('2d'),img=og.createImageData(W,W),overTex=tex(over);
-  function paint(){
-    const d=img.data;
-    for(let i=0;i<W*W;i++){
-      const r=reg[i];if(r<0){d[i*4+3]=0;continue}
-      const edge=(i%W<W-1&&reg[i+1]>=0&&reg[i+1]!==r)||(i<W*(W-1)&&reg[i+W]>=0&&reg[i+W]!==r);
-      const c=edge?[255,255,255]:R[r].own==='r'?[216,60,52]:[44,112,220];
-      d[i*4]=c[0];d[i*4+1]=c[1];d[i*4+2]=c[2];d[i*4+3]=(edge?255:170)*fade(i%W,i/W|0);
-    }
-    og.putImageData(img,0,0);overTex.needsUpdate=true;
-  }
-  paint();
-  const overMat=new THREE.MeshBasicMaterial({map:overTex,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-  const overMesh=new THREE.Mesh(geo,overMat);overMesh.renderOrder=1;scene.add(overMesh);
-
-  const toWorld=(lon,lat)=>{const x=lonToPx(lon,W),y=latToPx(lat,W);return new THREE.Vector3((x/W-.5)*SIZE,heightAt(x,y)+.01,(y/W-.5)*SIZE)};
-  const labels=R.map(r=>{const e=document.createElement('div');e.className='lbl';e.textContent=r.name;document.body.appendChild(e);return{e,p:toWorld(r.lon,r.lat)}});
-
-  const controls=new MapControls(camera,renderer.domElement);
-  controls.enableDamping=true;controls.dampingFactor=.09;controls.panSpeed=2.8;controls.zoomSpeed=1.6;controls.minDistance=.35;controls.maxDistance=9;controls.maxPolarAngle=1.25;
-  const center=toWorld(119.9,24.2);center.y=0;
-  function topView(){controls.target.copy(center);camera.position.set(center.x,6.5,center.z+.01);controls.update()}
-  topView();
-
-  const mini=document.getElementById('mini'),mn=mini.getContext('2d');
-  function jump(e){
-    const b=mini.getBoundingClientRect();
-    const x=((e.clientX-b.left)/b.width-.5)*SIZE,z=((e.clientY-b.top)/b.height-.5)*SIZE;
-    camera.position.x+=x-controls.target.x;camera.position.z+=z-controls.target.z;
-    controls.target.x=x;controls.target.z=z;
-  }
-  mini.addEventListener('pointerdown',e=>{mini.setPointerCapture(e.pointerId);jump(e)});
-  mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))jump(e)});
-
-  let show=true;
-  document.getElementById('reg').onclick=e=>{show=!show;e.target.textContent='Regioni: '+(show?'sì':'no')};
-  document.getElementById('top').onclick=topView;
-
-  // Griglia per i percorsi
-  const G=320,land=new Uint8Array(G*G);
-  for(let y=0;y<G;y++)for(let x=0;x<G;x++)land[y*G+x]=H[((y+.5)*W/G|0)*W+((x+.5)*W/G|0)]>0.5?1:0;
-  const cellOf=(x,z)=>Math.max(0,Math.min(G-1,(z/SIZE+.5)*G|0))*G+Math.max(0,Math.min(G-1,(x/SIZE+.5)*G|0));
-  const posOf=c=>({x:((c%G+.5)/G-.5)*SIZE,z:(((c/G|0)+.5)/G-.5)*SIZE});
-  const can=(kind,c)=>kind==='aria'||kind==='anfibia'||(kind==='terra'?land[c]===1:land[c]===0);
-  function nearest(kind,c){
-    if(can(kind,c))return c;
-    const cx=c%G,cy=c/G|0;
-    for(let r=1;r<40;r++){
-      let best=-1,d=1e9;
-      for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){
-        if(x<0||y<0||x>=G||y>=G||!can(kind,y*G+x))continue;
-        const q=(x-cx)**2+(y-cy)**2;if(q<d){d=q;best=y*G+x}
-      }
-      if(best>=0)return best;
-    }
-    return -1;
-  }
-  function route(kind,from,to){ // A*
-    const done=new Uint8Array(G*G),cost=new Float64Array(G*G).fill(1e9),prev=new Int32Array(G*G).fill(-1),heap=[[0,from]];cost[from]=0;
-    const h=c=>Math.hypot(c%G-to%G,(c/G|0)-(to/G|0));
-    const push=n=>{heap.push(n);let i=heap.length-1;while(i){const p=(i-1)>>1;if(heap[p][0]<=n[0])break;heap[i]=heap[p];i=p}heap[i]=n};
-    const pop=()=>{const top=heap[0],n=heap.pop();if(heap.length){let i=0;for(;;){let k=2*i+1;if(k>=heap.length)break;if(k+1<heap.length&&heap[k+1][0]<heap[k][0])k++;if(heap[k][0]>=n[0])break;heap[i]=heap[k];i=k}heap[i]=n}return top};
-    while(heap.length){
-      const c=pop()[1];if(c===to)break;
-      if(done[c])continue;done[c]=1;
-      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-        const x=c%G+dx,y=(c/G|0)+dy;if((!dx&&!dy)||x<0||y<0||x>=G||y>=G)continue;
-        const n=y*G+x;if(done[n]||!can(kind,n))continue;
-        const q=cost[c]+Math.hypot(dx,dy)*(kind==='anfibia'&&!land[n]?1.3:1);
-        if(q<cost[n]){cost[n]=q;prev[n]=c;push([q+h(n),n])}
-      }
-    }
-    if(from!==to&&prev[to]<0)return null;
-    const path=[];for(let c=to;c!==from;c=prev[c])path.unshift(posOf(c));
-    return path;
-  }
-
-  // [nome, simbolo, tipo, lato, lon, lat]
-  const units=[
-    ['Marines 1','\u2715','anfibia','r',118.25,24.75],['Marines 2','\u2715','anfibia','r',118.75,25.1],
-    ['Brigata corazzata','\u2b2d','anfibia','r',119.3,25.7],['Flotta Est','\u2693\ufe0e','mare','r',119.9,25.3],
-    ['Flotta Sud','\u2693\ufe0e','mare','r',118.7,23.9],['Caccia J-1','\u2708\ufe0e','aria','r',118.2,25.4],['Droni','\u25b3','aria','r',117.8,24.7],
-    ['Guardia di Taipei','\u2715','terra','b',121.5,25.05],['Brigata Nord','\u2715','terra','b',121.05,24.8],
-    ['Brigata corazzata blu','\u2b2d','terra','b',120.65,24.15],['Brigata Sud','\u2715','terra','b',120.3,23.1],
-    ['Difesa costiera','\u2693\ufe0e','mare','b',120.05,24.0],['Caccia blu','\u2708\ufe0e','aria','b',121.3,24.6]
-  ].map(([name,icon,kind,side,lon,lat])=>{
-    let p={x:(lonToPx(lon,W)/W-.5)*SIZE,z:(latToPx(lat,W)/W-.5)*SIZE};
-    p=posOf(nearest(kind,cellOf(p.x,p.z)));
-    const e=document.createElement('div');e.className='unit '+side;e.textContent=icon;document.body.appendChild(e);
-    return {name,kind,side,e,x:p.x,z:p.z,home:{...p},path:[],hold:0};
-  });
-  const SPEED={terra:.03,anfibia:.035,mare:.07,aria:.45};
-  const groundY=(x,z)=>heightAt((x/SIZE+.5)*(W-1),(z/SIZE+.5)*(W-1));
-  const unitPos=u=>new THREE.Vector3(u.x,groundY(u.x,u.z)+(u.kind==='aria'?.18:.025),u.z);
-
-  const line=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffd45c,depthTest:false,transparent:true}));
-  line.renderOrder=3;line.frustumCulled=false;scene.add(line);
-  let sel=null,run=false,speed=1,hours=6;
-  function drawLine(){
-    const pts=sel&&sel.path.length?[unitPos(sel),...sel.path.map(p=>unitPos({...sel,x:p.x,z:p.z}))]:[];
-    line.geometry.dispose();line.geometry=new THREE.BufferGeometry().setFromPoints(pts);
-  }
-  function order(u,x,z){
-    const to=nearest(u.kind,cellOf(x,z)),from=cellOf(u.x,u.z);
-    if(to<0)return info.textContent=u.name+': non può andare lì.';
-    const path=u.kind==='aria'?[posOf(to)]:route(u.kind,from,to);
-    if(!path)return info.textContent=u.name+': nessun percorso fin lì.';
-    u.path=path;drawLine();
-    info.textContent=u.name+' in movimento.'+(run?'':' Premi Avvia.');
-  }
-  const $=id=>document.getElementById(id);
-  $('play').onclick=e=>{run=!run;e.target.textContent=run?'Pausa':'Avvia';info.textContent=run?'Operazioni in corso.':'In pausa.'};
-  $('spd').onclick=e=>{speed=speed===4?1:speed*2;e.target.textContent=speed+'x'};
-  $('halt').onclick=()=>{if(!sel)return info.textContent='Prima tocca una tua unità.';sel.path=[];drawLine();info.textContent=sel.name+' si ferma.'};
-  $('back').onclick=()=>{if(!sel)return info.textContent='Prima tocca una tua unità.';order(sel,sel.home.x,sel.home.z)};
-
-  function step(dt){
-    hours+=dt*.5;
-    let changed=false;
-    for(const u of units){
-      let left=SPEED[u.kind]*dt*(u.kind==='anfibia'&&!land[cellOf(u.x,u.z)]?1.5:1);
-      while(left>0&&u.path.length){
-        const p=u.path[0],d=Math.hypot(p.x-u.x,p.z-u.z);
-        if(d<=left){u.x=p.x;u.z=p.z;u.path.shift();left-=d}
-        else{u.x+=(p.x-u.x)/d*left;u.z+=(p.z-u.z)/d*left;left=0}
-      }
-      // Conquista: truppe di terra ferme in una regione nemica senza difensori
-      if((u.kind!=='terra'&&u.kind!=='anfibia')||u.path.length||!land[cellOf(u.x,u.z)]){u.hold=0;continue}
-      const at=v=>reg[Math.min(W-1,(v.z/SIZE+.5)*W|0)*W+Math.min(W-1,(v.x/SIZE+.5)*W|0)];
-      const r=at(u);
-      if(r<0||R[r].own===u.side||units.some(v=>v.side!==u.side&&(v.kind==='terra'||v.kind==='anfibia')&&at(v)===r)){u.hold=0;continue}
-      u.hold+=dt;
-      if(u.hold>6){R[r].own=u.side;u.hold=0;changed=true;info.textContent=u.name+' conquista '+R[r].name+'!'}
-    }
-    if(changed)paint();
-    if(sel)drawLine();
-  }
-
-  const fingers=new Set();let down=null;
-  const el=renderer.domElement,ray=new THREE.Raycaster(),sv=new THREE.Vector3();
-  el.addEventListener('pointerdown',e=>{fingers.add(e.pointerId);down=fingers.size===1?{x:e.clientX,y:e.clientY}:null});
-  el.addEventListener('pointercancel',e=>{fingers.delete(e.pointerId);down=null});
-  el.addEventListener('pointerup',e=>{
-    fingers.delete(e.pointerId);
-    if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>8)return;
-    let hit=null,best=28;
-    for(const u of units){
-      sv.copy(unitPos(u)).project(camera);
-      const d=Math.hypot((sv.x+1)/2*innerWidth-e.clientX,(1-sv.y)/2*innerHeight-e.clientY);
-      if(sv.z<1&&d<best){best=d;hit=u}
-    }
-    if(hit){
-      if(hit.side==='b'){info.textContent='Nemico: '+hit.name;return}
-      sel=hit;drawLine();info.textContent=hit.name+' selezionata. Tocca la destinazione.';return;
-    }
-    if(!sel){info.textContent='Tocca prima una tua unità (rossa).';return}
-    ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:-e.clientY/innerHeight*2+1},camera);
-    const t=ray.intersectObject(terrain)[0];
-    if(t)order(sel,t.point.x,t.point.z);
-  });
-
-  const clock=new THREE.Clock(),clockEl=document.createElement('small');
-  $('bar').prepend(clockEl);
-
-  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-  info.textContent='Versione 3. Tocca un’unità rossa, poi la destinazione. Premi Avvia.';
-
-  const v=new THREE.Vector3();
-  renderer.setAnimationLoop(()=>{
-    const dt=Math.min(.05,clock.getDelta());
-    if(run)step(dt*speed);
-    clockEl.textContent='Giorno '+(1+(hours/24|0))+', ore '+String(hours%24|0).padStart(2,'0')+':00'+(run?'':' (in pausa)');
-    controls.update();
-    for(const u of units){
-      v.copy(unitPos(u)).project(camera);
-      u.e.classList.toggle('sel',u===sel);
-      u.e.style.display=v.z<1?'':'none';
-      u.e.style.left=(v.x+1)/2*innerWidth+'px';u.e.style.top=(1-v.y)/2*innerHeight+'px';
-    }
-    const dist=camera.position.distanceTo(controls.target);
-    // Da lontano colori pieni, da vicino si vede il terreno
-    overMat.opacity=show?THREE.MathUtils.clamp((dist-.6)/3,.25,1):0;
-    for(const l of labels){
-      v.copy(l.p).project(camera);
-      const vis=v.z<1&&(dist<4.5||['Taipei','Taichung','Kaohsiung','Hualien','Xiamen','Fuzhou'].includes(l.e.textContent));
-      l.e.style.display=vis?'':'none';
-      l.e.style.left=(v.x+1)/2*innerWidth+'px';l.e.style.top=(1-v.y)/2*innerHeight-12+'px';
-    }
-    mn.drawImage(map,0,0,220,220);mn.globalAlpha=.7;mn.drawImage(over,0,0,220,220);mn.globalAlpha=1;
-    for(const u of units){mn.fillStyle=u.side==='r'?'#ff6b60':'#6aa8ff';mn.fillRect((u.x/SIZE+.5)*220-3,(u.z/SIZE+.5)*220-3,6,6)}
-    mn.strokeStyle='#ffd45c';mn.lineWidth=4;
-    mn.strokeRect((controls.target.x/SIZE+.5)*220-12,(controls.target.z/SIZE+.5)*220-12,24,24);
-    renderer.render(scene,camera);
-  });
-}
-start().catch(e=>info.textContent='Errore: '+e.message);
-</script>
+<div class="panel" id="panel"></div>
+<script type="module" src="game.js?v=4"></script>
 </body>
 </html>
