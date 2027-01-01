@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id);
-const say=s=>$('info').textContent=s;
+let fade;
+const say=s=>{const e=$('info');e.textContent=s;e.style.opacity=1;clearTimeout(fade);fade=setTimeout(()=>e.style.opacity=0,4500)};
 addEventListener('error',e=>say('Errore: '+e.message));
 
 // coordinate del mondo: gradi, con la longitudine corretta
@@ -168,18 +169,26 @@ async function start(){
   const valid=(kind,n)=>nodes[n].e.some(e=>usable(kind,e));
   function nearNode(kind,p){let best=-1,d=1e9;for(const n of nodes){const q=dist(n,p);if(q<d&&valid(kind,n.id)){d=q;best=n.id}}return best}
 
+  const mode=await new Promise(ok=>{
+    const o=$('start');o.style.display='flex';
+    $('mSand').onclick=()=>{o.style.display='none';ok('sandbox')};
+    $('mCamp').onclick=()=>{o.style.display='none';ok('campagna')};
+  });
+  const god=mode==='sandbox';
+  const opt={combat:!god,ai:!god};
+
   // ---------- stato ----------
-  let units=[],seq=0,sel=null,run=false,speed=1,hours=0,aim=false,shot=null,missiles=12,ended=false,takenAt=0,support=false;
+  let units=[],seq=0,sel=null,info=null,place=null,placeSide='r',run=god,speed=1,hours=0,aim=false,shot=null,missiles=12,ended=false,takenAt=0,support=false;
   const res={r:[900,120,200],b:[500,80,120]},lost={r:0,b:0},log=[];
   const note=s=>{log.push('Giorno '+(1+(hours/24|0))+': '+s);say(s)};
   const SYM={r:'Cina',b:'Taiwan'};
   function spawn(type,side,p){
     const t=TYPES[type],kind=side==='r'&&t.kind==='terra'?'anf':t.kind;
-    const n=kind==='aria'?-1:nearNode(kind,p),q=n<0?p:nodes[n];
+    const n=kind==='aria'?-1:nearNode(kind==='anf'?'terra':kind,p),q=n<0?p:nodes[n];
     const u={id:++seq,type,side,kind,name:t.label+' '+seq,x:q.x,y:q.y,node:n,home:{x:q.x,y:q.y},hp:t.hp,path:[],ashore:0,supplied:true,fight:false,head:side==='r'?0:Math.PI};
     units.push(u);return u;
   }
-  function remove(u){units=units.filter(v=>v!==u);if(sel===u)sel=null;lost[u.side]++;note((u.side==='r'?'Perduta: ':'Distrutta: ')+u.name)}
+  function remove(u){units=units.filter(v=>v!==u);if(sel===u){sel=null;show()}lost[u.side]++;note((u.side==='r'?'Perduta: ':'Distrutta: ')+u.name)}
   function order(u,p,quiet){
     if(u.kind==='aria'){u.path=[{x:p.x,y:p.y}]}
     else{
@@ -245,12 +254,12 @@ async function start(){
     }
   }
   function step(h){
-    hours+=h;supply();
+    hours+=h;if(god)units.forEach(u=>u.supplied=true);else supply();
     const hits=new Map();
     for(const u of units){
       const t=TYPES[u.type];
       let target=null,best=1e9;
-      for(const v of units){if(v.side===u.side)continue;const d=dist(u,v);if(d<t.range&&d<best&&damage(u,v,1)>0){best=d;target=v}}
+      if(opt.combat)for(const v of units){if(v.side===u.side)continue;const d=dist(u,v);if(d<t.range&&d<best&&damage(u,v,1)>0){best=d;target=v}}
       u.fight=!!target;if(target)hits.set(target,(hits.get(target)||0)+damage(u,target,h));
       move(u,h,target&&(u.kind==='terra'||u.kind==='anf')&&!onSea(u)?.3:1);
       u.ashore=Math.max(0,u.ashore-h);
@@ -272,7 +281,8 @@ async function start(){
       else{for(const u of [...units])if(dist(u,shot)<.13){u.hp-=55;if(u.hp<=0)remove(u)}note('Missile a segno.')}
       shot=null;
     }}
-    enemy(h);
+    if(opt.ai)enemy(h);
+    if(god)return;
     if(prov[taipei].own==='r'){takenAt||=hours;if(hours-takenAt>48)finish(lost.r>12?'Vittoria di Pirro':'Vittoria','Taipei è in mano tua da due giorni.')}else takenAt=0;
     if(!units.some(u=>u.side==='r'&&u.kind==='anf')&&res.r[0]<100)finish('Sconfitta','Non hai più truppe né fondi.');
     if(hours>24*45)finish('Sconfitta','Dopo 45 giorni, sanzioni e crisi interna ti costringono a fermarti.');
@@ -297,7 +307,7 @@ async function start(){
   }
   function finish(title,why){
     if(ended)return;ended=true;run=false;
-    const p=$('panel');p.style.display='block';
+    const p=$('panel');p.style.display='block';$('card').style.display='none';
     p.innerHTML=`<h2>${title}</h2><p>${why}</p><p>Unità perse: tue ${lost.r}, nemiche ${lost.b}. Durata: ${1+(hours/24|0)} giorni.</p><p>${log.slice(-25).join('<br>')}</p><button id="again">Nuova partita</button>`;
     $('again').onclick=()=>location.reload();
   }
@@ -310,7 +320,7 @@ async function start(){
   const cv=$('map'),g=cv.getContext('2d'),cam={x:0,y:0,s:100},vel={x:0,y:0};
   let W=0,H=0,dpr=1;
   function size(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr}
-  function home(){cam.x=X(119.9);cam.y=Y(24.2);cam.s=Math.min(W/3.6,(H-220)/4);vel.x=vel.y=0}
+  function home(){cam.x=X(119.9);cam.y=Y(24.2);cam.s=Math.min(W/3.6,(H-180)/4);vel.x=vel.y=0}
   size();home();addEventListener('resize',size);$('top2').onclick=home;
   const S=p=>({x:(p.x-cam.x)*cam.s+W/2,y:(p.y-cam.y)*cam.s+H/2});
   const inv=(x,y)=>({x:(x-W/2)/cam.s+cam.x,y:(y-H/2)/cam.s+cam.y});
@@ -387,53 +397,95 @@ async function start(){
     }
   }
 
-  // ---------- comandi ----------
-  const panel=$('panel'),hide=()=>panel.style.display='none';
-  $('play').onclick=e=>{if(ended)return;run=!run;e.target.textContent=run?'Pausa':'Avvia';say(run?'Operazioni in corso.':'In pausa: puoi dare ordini.')};
+  // ---------- interfaccia ----------
+  const panel=$('panel'),card=$('card');
+  const icons={};for(const k in sprites)icons[k]=sprites[k].toDataURL();
+  const head=t=>`<div class="head"><span>${t}</span><button class="x" data-a="close">✕</button></div>`;
+  const wire=(box,actions)=>box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>actions[b.dataset.a](b.dataset.v));
+  const hide=()=>panel.style.display='none';
+  function show(){ // scheda dell'unità o della provincia scelta
+    if(ended)return;
+    if(place){
+      card.style.display='block';
+      card.innerHTML=`<div class="head"><span>Tocca la mappa: ${TYPES[place].label} ${placeSide==='r'?'rossa':'blu'}</span></div><div class="row"><button data-a="done">Fine</button></div>`;
+      return wire(card,{done:()=>{place=null;show()}});
+    }
+    if(sel){
+      const u=sel,t=TYPES[u.type],hp=Math.ceil(u.hp);
+      card.style.display='block';
+      card.innerHTML=head(`${u.name} · ${SYM[u.side]} · ${hp}/${t.hp}${u.supplied?'':' · senza rifornimenti'}`)+`<div class="hpbar"><i style="width:${hp/t.hp*100}%"></i></div>`+
+        (u.side==='r'||god?`<div class="row"><button data-a="stop">Ferma</button><button data-a="back">Ritira</button>${god?'<button class="red" data-a="del">Elimina</button>':''}</div>`:'');
+      return wire(card,{close:()=>{sel=null;show()},
+        stop:()=>{if(u.kind==='aria')u.path=[];else if(u.path.length)u.path.length=1;say(u.name+(u.kind==='aria'?' si ferma.':' si ferma al prossimo punto.'))},
+        back:()=>order(u,u.home),
+        del:()=>{units=units.filter(v=>v!==u);sel=null;show()}});
+    }
+    if(info){
+      const p=info;
+      card.style.display='block';
+      card.innerHTML=head(`${p.name} · ${SYM[p.own]}`)+`<div>${[p.port&&'Porto',p.mount?'Montagna':'Pianura'].filter(Boolean).join(' · ')}</div>`+
+        (god?`<div class="row" style="margin-top:8px"><button data-a="flip">Passa a ${p.own==='r'?'Taiwan':'Cina'}</button></div>`:'');
+      return wire(card,{close:()=>{info=null;show()},flip:()=>{p.own=p.own==='r'?'b':'r';show()}});
+    }
+    card.style.display='none';
+  }
+  $('play').onclick=()=>{if(ended)return;run=!run;$('play').textContent=run?'❚❚':'▶︎';say(run?'Il tempo scorre.':'In pausa: puoi dare ordini.')};
+  $('play').textContent=run?'❚❚':'▶︎';
   $('spd').onclick=e=>{speed=speed===8?1:speed*2;e.target.textContent=speed+'x'};
-  const need=()=>say('Prima tocca una tua unità.');
-  $('halt').onclick=()=>{if(!sel)return need();
-    if(sel.kind!=='aria'&&sel.path.length){if(edge(sel)?.sea)return say('In mare non ci si può fermare a metà rotta: si ferma al prossimo punto.'),sel.path.length=1;sel.path.length=1}else sel.path=[];
-    say(sel.name+' si ferma al prossimo punto.')};
-  $('back').onclick=()=>{if(!sel)return need();order(sel,sel.home)};
+  function units_panel(){
+    panel.style.display='block';card.style.display='none';
+    const side=god?placeSide:'r';
+    panel.innerHTML=head(god?'Crea unità':'Recluta')+
+      (god?`<div class="row"><button class="${side==='r'?'red':''}" data-a="side" data-v="r">Rossi</button><button class="${side==='b'?'blu':''}" data-a="side" data-v="b">Blu</button></div>`:'')+
+      '<div class="grid">'+Object.entries(TYPES).map(([k,t])=>`<button data-a="pick" data-v="${k}"><img src="${icons[k+side]}" alt="">${t.label}${god?'':'<br>'+t.cost.join(' / ')}</button>`).join('')+'</div>'+
+      (god?'':'<small>Costo: fondi / uomini / carburante. Le unità partono da Xiamen.</small>');
+    wire(panel,{close:()=>{hide();show()},side:v=>{placeSide=v;units_panel()},pick:k=>{
+      hide();
+      if(god){place=k;sel=null;info=null;return show()}
+      if(!pay('r',k))return say('Risorse insufficienti.');
+      spawn(k,'r',P(118.15,24.42));say(TYPES[k].label+' pronta a Xiamen.');show();
+    }});
+  }
+  $('rec').onclick=()=>{if(ended)return;if(panel.style.display==='block'){hide();return show()}place=null;units_panel()};
   $('mis').onclick=()=>{
-    if(shot&&shot.t>0&&shot.t>shot.total-2){shot=null;missiles++;return say('Lancio annullato.')}
+    if(shot&&shot.t>shot.total-2){shot=null;if(!god)missiles++;return say('Lancio annullato.')}
     if(shot)return say('Il missile è ormai in volo.');
     if(!missiles)return say('Missili esauriti.');
-    aim=!aim;say(aim?'Tocca il bersaglio del missile.':'Mira annullata.');
-  };
-  $('rec').onclick=()=>{
-    if(panel.style.display==='block'&&!ended)return hide();
-    if(ended)return;
-    panel.style.display='block';
-    panel.innerHTML='<b>Recluta (fondi, uomini, carburante)</b>'+Object.entries(TYPES).map(([k,t])=>`<button data-t="${k}">${t.label}: ${t.cost.join(' / ')}</button>`).join('')+'<button data-t="">Chiudi</button>';
-    panel.querySelectorAll('button').forEach(b=>b.onclick=()=>{
-      const t=b.dataset.t;hide();if(!t)return;
-      if(!pay('r',t))return say('Risorse insufficienti.');
-      spawn(t,'r',P(118.15,24.42));say(TYPES[t].label+' pronta nel porto di partenza.');
-    });
+    place=null;show();aim=!aim;say(aim?'Tocca il bersaglio del missile.':'Mira annullata.');
   };
   $('menu').onclick=()=>{
-    if(ended){panel.style.display=panel.style.display==='block'?'none':'block';return}
-    if(panel.style.display==='block')return hide();
-    panel.style.display='block';
-    panel.innerHTML='<b>Menu</b><p>Le truppe seguono le strade, le navi le rotte. Si sbarca solo nei porti ⚓. Tieni Taipei per 2 giorni e vinci. Le zone scure sono montagna: lente e facili da difendere.</p><button id="mQuit">Abbandona</button><button id="mClose">Chiudi</button><small>Confini: Ministero dell’Interno di Taiwan, tramite taiwan-atlas. Costa cinese disegnata in modo approssimato.</small>';
-    $('mClose').onclick=hide;$('mQuit').onclick=()=>finish('Ritirata','Hai abbandonato la campagna.');
+    if(panel.style.display==='block'){hide();return show()}
+    panel.style.display='block';card.style.display='none';
+    panel.innerHTML=head('Menu')+
+      (god?`<button class="wide" data-a="combat">Combattimenti: ${opt.combat?'sì':'no'}</button><button class="wide" data-a="ai">Nemico automatico: ${opt.ai?'sì':'no'}</button><button class="wide" data-a="clear">Svuota la mappa</button>`:'')+
+      '<button class="wide" data-a="restart">Cambia modalità</button>'+
+      '<small>Le truppe seguono le strade, le navi le rotte. Si sbarca solo nei porti ⚓. Confini: Ministero dell’Interno di Taiwan, tramite taiwan-atlas. Costa cinese approssimata.</small>';
+    wire(panel,{close:()=>{hide();show()},
+      combat:()=>{opt.combat=!opt.combat;hide();say('Combattimenti '+(opt.combat?'attivi.':'spenti.'));show()},
+      ai:()=>{opt.ai=!opt.ai;hide();say('Nemico automatico '+(opt.ai?'attivo.':'spento.'));show()},
+      clear:()=>{units=[];sel=null;shot=null;hide();show()},
+      restart:()=>location.reload()});
   };
+
   function tap(x,y){
     if(ended)return;
     const w=inv(x,y);
-    if(aim){aim=false;missiles--;shot={x:w.x,y:w.y,t:6,total:6};return say('Missile in preparazione: tocca di nuovo Missile per annullare.'+(run?'':' Premi Avvia.'))}
+    if(place){
+      const t=TYPES[place],land=prov.some(v=>inside(w,v));
+      if(t.kind==='terra'&&!land)return say('Questa unità va piazzata a terra.');
+      if(t.kind==='mare'&&land)return say('La flotta va piazzata in mare.');
+      spawn(place,placeSide,w);return;
+    }
+    if(aim){aim=false;if(!god)missiles--;shot={x:w.x,y:w.y,t:6,total:6};return say('Missile in preparazione: tocca di nuovo Missile per annullare.'+(run?'':' Premi Avvia.'))}
     const near=units.filter(u=>{const p=S(u);return Math.hypot(p.x-x,p.y-y)<28});
-    const mine=near.filter(u=>u.side==='r');
-    if(mine.length&&!(sel&&near.some(u=>u.side==='b'))){sel=mine[(mine.indexOf(sel)+1)%mine.length];return say(sel.name+', forza '+Math.ceil(sel.hp)+(sel.supplied?'':', SENZA RIFORNIMENTI')+(mine.length>1?' (ritocca per cambiare)':'')+'. Tocca la destinazione.')}
-    if(sel){
-      if(sel.kind!=='aria'&&dist(nodes[nearNode(sel.kind,w)],w)*cam.s>60){sel=null;return say('Unità deselezionata.')}
+    const mine=near.filter(u=>god||u.side==='r');
+    if(mine.length&&!(sel&&near.some(u=>u.side!==sel.side))){sel=mine[(mine.indexOf(sel)+1)%mine.length];info=null;hide();show();if(mine.length>1)say('Ritocca per cambiare unità.');return}
+    if(sel&&(god||sel.side==='r')){
+      if(sel.kind!=='aria'&&dist(nodes[nearNode(sel.kind,w)],w)*cam.s>60){sel=null;return show()}
       return order(sel,w);
     }
-    if(near.length)return say('Nemico: '+near[0].name+', forza '+Math.ceil(near[0].hp));
-    const p=prov.find(v=>inside(w,v));
-    say(p?p.name+' ('+SYM[p.own]+')'+(p.port?', con porto':'')+(p.mount?', montagna':''):'Mare');
+    if(near.length){sel=near[0];info=null;return show()}
+    sel=null;info=prov.find(v=>inside(w,v))||null;hide();show();
   }
   const pts=new Map();let moved=0,last=0;
   const clamp=()=>{cam.x=Math.max(X(116),Math.min(X(123),cam.x));cam.y=Math.max(Y(27),Math.min(Y(21.4),cam.y))};
@@ -453,7 +505,7 @@ async function start(){
   });
   const up=e=>{if(!pts.delete(e.pointerId))return;if(performance.now()-last>60)vel.x=vel.y=0;if(!pts.size&&moved<=8&&e.type==='pointerup')tap(e.clientX,e.clientY)};
   cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-  say('Versione 5. Tocca un’unità rossa, poi un punto sulla mappa.');
+  say(god?'Versione 6, sandbox. Premi ➕ per creare unità, oppure tocca un’unità e poi un punto.':'Versione 6, campagna. Premi ▶︎ quando sei pronto.');
 
   let prevT=0,slow=1;
   function frame(now){
@@ -463,12 +515,14 @@ async function start(){
     draw();
     if((slow+=dt)>.2){
       slow=0;
-      $('res').textContent=`G${1+(hours/24|0)} ${String(hours%24|0).padStart(2,'0')}:00 · Fondi ${res.r[0]|0} · Uomini ${res.r[1]|0} · Carburante ${res.r[2]|0}`;
-      $('mis').textContent=shot?(shot.t>shot.total-2?'Annulla':'In volo'):`Missile (${missiles})`;$('mis').className=aim||shot?'on':'';
+      const clock=`G${1+(hours/24|0)} ${String(hours%24|0).padStart(2,'0')}:00`;
+      $('res').innerHTML=(god?['SANDBOX','💰 ∞','👤 ∞','⛽ ∞']:['💰 '+(res.r[0]|0),'👤 '+(res.r[1]|0),'⛽ '+(res.r[2]|0)]).concat(clock).map(v=>`<span>${v}</span>`).join('');
+      $('misn').textContent=shot?(shot.t>shot.total-2?'Annulla':'In volo'):god?'Missile':`Missile (${missiles})`;$('mis').className=aim||shot?'on':'';
+      if(sel&&card.style.display==='block'){const i=card.querySelector('.hpbar i');if(i)i.style.width=sel.hp/TYPES[sel.type].hp*100+'%'}
     }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  if(location.hostname==='game')window.__g={units:()=>units,prov,nodes,route,twPorts,order,step,P,S,state:()=>({hours,lost,res,ended,log,taipei})};
+  if(location.hostname==='game')window.__g={opt,units:()=>units,prov,nodes,route,twPorts,order,step,P,S,state:()=>({hours,lost,res,ended,log,taipei})};
 }
 start().catch(e=>say('Errore: '+e.message));
