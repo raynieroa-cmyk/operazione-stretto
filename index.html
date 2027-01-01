@@ -14,6 +14,7 @@ canvas{display:block;touch-action:none}
 button{min-height:44px;margin-right:6px;padding:0 14px;border:0;border-radius:8px;background:#28495c;color:#fff;font:600 14px system-ui}
 small{display:block;margin-top:6px;opacity:.7;font-size:10px}
 .lbl{position:fixed;transform:translate(-50%,-100%);pointer-events:none;font-weight:600;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
+#mini{position:fixed;right:8px;top:calc(env(safe-area-inset-top) + 56px);width:110px;height:110px;border:2px solid #fff8;border-radius:8px;touch-action:none}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
@@ -21,6 +22,7 @@ small{display:block;margin-top:6px;opacity:.7;font-size:10px}
 </head>
 <body>
 <div id="info">Carico la mappa…</div>
+<canvas id="mini" width="220" height="220"></canvas>
 <div id="bar">
 <button id="reg">Regioni: sì</button><button id="top">Vista dall’alto</button>
 <small>Immagini: Sentinel-2 cloudless 2016 di EOX (dati Copernicus Sentinel modificati), CC BY 4.0. Rilievi: Terrain Tiles su AWS (SRTM e altre fonti).</small>
@@ -33,7 +35,7 @@ const info=document.getElementById('info');
 addEventListener('error',e=>info.textContent='Errore: '+e.message);
 
 // Griglia di tasselli: 5x5 a zoom 8
-const X0=211,Y0=108,N=5,SIZE=5,EXAG=8;
+const X0=211,Y0=108,N=5,SIZE=5,EXAG=5;
 const METERS=156543*Math.cos(24*Math.PI/180)/256*256; // metri per unità di mappa
 
 function loadImg(url){return new Promise((ok,no)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>ok(i);i.onerror=()=>no(new Error('Tassello non scaricato: '+url));i.src=url})}
@@ -84,6 +86,36 @@ async function start(){
     if(H[i]>0.5)reg[i]=regionOf(pxToLon(i%W,W),pxToLat(i/W|0,W));
   }
 
+  function blur(src,r){
+    const a=new Float32Array(W*W),b=new Float32Array(W*W);
+    for(const [from,to,step,line] of [[src,a,1,W],[a,b,W,1]])
+      for(let l=0;l<W;l++){
+        let sum=0;const at=k=>Math.max(0,from[l*line+Math.max(0,Math.min(W-1,k))*step]);
+        for(let k=-r;k<=r;k++)sum+=at(k);
+        for(let k=0;k<W;k++){to[l*line+k*step]=sum/(2*r+1);sum+=at(k+r+1)-at(k-r)}
+      }
+    return b;
+  }
+  const soft=blur(H,3);
+
+  // Mare uniforme: le immagini satellitari restano solo sulla terra
+  const mask=document.createElement('canvas');mask.width=mask.height=W;
+  const mg=mask.getContext('2d'),mi=mg.createImageData(W,W);
+  for(let i=0;i<W*W;i++)mi.data[i*4+3]=H[i]>0.5?255:0;
+  mg.putImageData(mi,0,0);
+  const map=document.createElement('canvas');map.width=map.height=sat.width;
+  const sg=map.getContext('2d');
+  sg.drawImage(sat,0,0);
+  sg.globalCompositeOperation='destination-in';sg.drawImage(mask,0,0,map.width,map.height);
+  sg.globalCompositeOperation='destination-over';sg.fillStyle='#173250';sg.fillRect(0,0,map.width,map.height);
+
+  // Bordi della mappa sfumati
+  const FADE=90,fade=(x,y)=>Math.max(0,Math.min(1,Math.min(x,y,W-1-x,W-1-y)/FADE));
+  const al=document.createElement('canvas');al.width=al.height=256;
+  const ag=al.getContext('2d'),ai=ag.createImageData(256,256);
+  for(let i=0;i<65536;i++){const v=255*fade((i%256)*(W-1)/255,(i/256|0)*(W-1)/255);ai.data.set([v,v,v,255],i*4)}
+  ag.putImageData(ai,0,0);
+
   const renderer=new THREE.WebGLRenderer({antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
   document.body.appendChild(renderer.domElement);
@@ -92,13 +124,13 @@ async function start(){
 
   const SEG=384,geo=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG);geo.rotateX(-Math.PI/2);
   const pos=geo.attributes.position;
-  const heightAt=(x,y)=>Math.max(0,H[Math.min(W-1,y|0)*W+Math.min(W-1,x|0)])/METERS*EXAG;
+  const heightAt=(x,y)=>Math.max(0,soft[Math.min(W-1,y|0)*W+Math.min(W-1,x|0)])/METERS*EXAG;
   for(let i=0;i<pos.count;i++)
     pos.setY(i,heightAt((pos.getX(i)/SIZE+.5)*(W-1),(pos.getZ(i)/SIZE+.5)*(W-1)));
   geo.computeVertexNormals();
 
   const tex=c=>{const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t};
-  const terrain=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:tex(sat)}));
+  const terrain=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:tex(map),alphaMap:new THREE.CanvasTexture(al),transparent:true}));
   scene.add(terrain,new THREE.AmbientLight(0xffffff,1.4));
   const sun=new THREE.DirectionalLight(0xfff1dd,2.2);sun.position.set(-3,2,-1);scene.add(sun);
 
@@ -110,22 +142,32 @@ async function start(){
       const r=reg[i];if(r<0){d[i*4+3]=0;continue}
       const edge=(i%W<W-1&&reg[i+1]>=0&&reg[i+1]!==r)||(i<W*(W-1)&&reg[i+W]>=0&&reg[i+W]!==r);
       const c=edge?[255,255,255]:R[r].own==='r'?[216,60,52]:[44,112,220];
-      d[i*4]=c[0];d[i*4+1]=c[1];d[i*4+2]=c[2];d[i*4+3]=edge?255:170;
+      d[i*4]=c[0];d[i*4+1]=c[1];d[i*4+2]=c[2];d[i*4+3]=(edge?255:170)*fade(i%W,i/W|0);
     }
     og.putImageData(img,0,0);overTex.needsUpdate=true;
   }
   paint();
   const overMat=new THREE.MeshBasicMaterial({map:overTex,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
-  scene.add(new THREE.Mesh(geo,overMat));
+  const overMesh=new THREE.Mesh(geo,overMat);overMesh.renderOrder=1;scene.add(overMesh);
 
   const toWorld=(lon,lat)=>{const x=lonToPx(lon,W),y=latToPx(lat,W);return new THREE.Vector3((x/W-.5)*SIZE,heightAt(x,y)+.01,(y/W-.5)*SIZE)};
   const labels=R.map(r=>{const e=document.createElement('div');e.className='lbl';e.textContent=r.name;document.body.appendChild(e);return{e,p:toWorld(r.lon,r.lat)}});
 
   const controls=new MapControls(camera,renderer.domElement);
-  controls.enableDamping=true;controls.minDistance=.35;controls.maxDistance=9;controls.maxPolarAngle=1.25;
+  controls.enableDamping=true;controls.dampingFactor=.09;controls.panSpeed=2.8;controls.zoomSpeed=1.6;controls.minDistance=.35;controls.maxDistance=9;controls.maxPolarAngle=1.25;
   const center=toWorld(119.9,24.2);center.y=0;
   function topView(){controls.target.copy(center);camera.position.set(center.x,6.5,center.z+.01);controls.update()}
   topView();
+
+  const mini=document.getElementById('mini'),mn=mini.getContext('2d');
+  function jump(e){
+    const b=mini.getBoundingClientRect();
+    const x=((e.clientX-b.left)/b.width-.5)*SIZE,z=((e.clientY-b.top)/b.height-.5)*SIZE;
+    camera.position.x+=x-controls.target.x;camera.position.z+=z-controls.target.z;
+    controls.target.x=x;controls.target.z=z;
+  }
+  mini.addEventListener('pointerdown',e=>{mini.setPointerCapture(e.pointerId);jump(e)});
+  mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))jump(e)});
 
   let show=true;
   document.getElementById('reg').onclick=e=>{show=!show;e.target.textContent='Regioni: '+(show?'sì':'no')};
@@ -162,6 +204,9 @@ async function start(){
       l.e.style.display=vis?'':'none';
       l.e.style.left=(v.x+1)/2*innerWidth+'px';l.e.style.top=(1-v.y)/2*innerHeight+'px';
     }
+    mn.drawImage(map,0,0,220,220);mn.globalAlpha=.7;mn.drawImage(over,0,0,220,220);mn.globalAlpha=1;
+    mn.strokeStyle='#ffd45c';mn.lineWidth=4;
+    mn.strokeRect((controls.target.x/SIZE+.5)*220-12,(controls.target.z/SIZE+.5)*220-12,24,24);
     renderer.render(scene,camera);
   });
 }
