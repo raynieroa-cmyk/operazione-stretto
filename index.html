@@ -197,15 +197,16 @@ async function start(){
     return -1;
   }
   function route(kind,from,to){ // A*
-    const cost=new Float32Array(G*G).fill(1e9),prev=new Int32Array(G*G).fill(-1),heap=[[0,from]];cost[from]=0;
+    const done=new Uint8Array(G*G),cost=new Float64Array(G*G).fill(1e9),prev=new Int32Array(G*G).fill(-1),heap=[[0,from]];cost[from]=0;
     const h=c=>Math.hypot(c%G-to%G,(c/G|0)-(to/G|0));
     const push=n=>{heap.push(n);let i=heap.length-1;while(i){const p=(i-1)>>1;if(heap[p][0]<=n[0])break;heap[i]=heap[p];i=p}heap[i]=n};
     const pop=()=>{const top=heap[0],n=heap.pop();if(heap.length){let i=0;for(;;){let k=2*i+1;if(k>=heap.length)break;if(k+1<heap.length&&heap[k+1][0]<heap[k][0])k++;if(heap[k][0]>=n[0])break;heap[i]=heap[k];i=k}heap[i]=n}return top};
     while(heap.length){
       const c=pop()[1];if(c===to)break;
+      if(done[c])continue;done[c]=1;
       for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
         const x=c%G+dx,y=(c/G|0)+dy;if((!dx&&!dy)||x<0||y<0||x>=G||y>=G)continue;
-        const n=y*G+x;if(!can(kind,n))continue;
+        const n=y*G+x;if(done[n]||!can(kind,n))continue;
         const q=cost[c]+Math.hypot(dx,dy)*(kind==='anfibia'&&!land[n]?1.3:1);
         if(q<cost[n]){cost[n]=q;prev[n]=c;push([q+h(n),n])}
       }
@@ -249,7 +250,7 @@ async function start(){
     info.textContent=u.name+' in movimento.'+(run?'':' Premi Avvia.');
   }
   const $=id=>document.getElementById(id);
-  $('play').onclick=e=>{run=!run;e.target.textContent=run?'Pausa':'Avvia'};
+  $('play').onclick=e=>{run=!run;e.target.textContent=run?'Pausa':'Avvia';info.textContent=run?'Operazioni in corso.':'In pausa.'};
   $('spd').onclick=e=>{speed=speed===4?1:speed*2;e.target.textContent=speed+'x'};
   $('halt').onclick=()=>{if(!sel)return info.textContent='Prima tocca una tua unità.';sel.path=[];drawLine();info.textContent=sel.name+' si ferma.'};
   $('back').onclick=()=>{if(!sel)return info.textContent='Prima tocca una tua unità.';order(sel,sel.home.x,sel.home.z)};
@@ -303,7 +304,7 @@ async function start(){
   $('bar').prepend(clockEl);
 
   addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-  info.textContent='Versione 2. Tocca un’unità rossa, poi la destinazione. Premi Avvia.';
+  info.textContent='Versione 3. Tocca un’unità rossa, poi la destinazione. Premi Avvia.';
 
   const v=new THREE.Vector3();
   renderer.setAnimationLoop(()=>{
