@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Operazione Stretto</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#06121b;color:#eef4f6;font:13px -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+canvas{display:block;touch-action:none}
+#info,#bar{position:fixed;left:8px;right:8px;background:#0b1d2acc;border-radius:10px;padding:8px 10px}
+#info{top:calc(env(safe-area-inset-top) + 8px)}
+#bar{bottom:calc(env(safe-area-inset-bottom) + 8px)}
+button{min-height:44px;margin-right:6px;padding:0 14px;border:0;border-radius:8px;background:#28495c;color:#fff;font:600 14px system-ui}
+small{display:block;margin-top:6px;opacity:.7;font-size:10px}
+.lbl{position:fixed;transform:translate(-50%,-100%);pointer-events:none;font-weight:600;font-size:11px;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="info">Carico la mappa…</div>
+<div id="bar">
+<button id="reg">Regioni: sì</button><button id="top">Vista dall’alto</button>
+<small>Immagini: Sentinel-2 cloudless 2016 di EOX (dati Copernicus Sentinel modificati), CC BY 4.0. Rilievi: Terrain Tiles su AWS (SRTM e altre fonti).</small>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {MapControls} from 'three/addons/controls/MapControls.js';
+
+const info=document.getElementById('info');
+addEventListener('error',e=>info.textContent='Errore: '+e.message);
+
+// Griglia di tasselli: 5x5 a zoom 8
+const X0=211,Y0=108,N=5,SIZE=5,EXAG=8;
+const METERS=156543*Math.cos(24*Math.PI/180)/256*256; // metri per unità di mappa
+
+function loadImg(url){return new Promise((ok,no)=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>ok(i);i.onerror=()=>no(new Error('Tassello non scaricato: '+url));i.src=url})}
+async function mosaic(url,zoom){
+  const f=2**(zoom-8),n=N*f,c=document.createElement('canvas');c.width=c.height=n*256;
+  const g=c.getContext('2d',{willReadFrequently:true}),jobs=[];
+  for(let x=0;x<n;x++)for(let y=0;y<n;y++)
+    jobs.push(loadImg(url(zoom,X0*f+x,Y0*f+y)).then(i=>g.drawImage(i,x*256,y*256)));
+  await Promise.all(jobs);return c;
+}
+
+const lonToPx=(lon,w)=>((lon+180)/360*256-X0)/N*w;
+const latToPx=(lat,h)=>{const r=lat*Math.PI/180;return((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*256-Y0)/N*h};
+const pxToLon=(x,w)=>(x/w*N+X0)/256*360-180;
+const pxToLat=(y,h)=>Math.atan(Math.sinh(Math.PI*(1-2*(y/h*N+Y0)/256)))*180/Math.PI;
+
+// [nome, lon, lat, proprietario iniziale]
+const R=[
+['Taipei',121.55,25.05,'b'],['Taoyuan',121.22,24.93,'b'],['Hsinchu',120.99,24.75,'b'],['Miaoli',120.9,24.5,'b'],
+['Taichung',120.7,24.18,'b'],['Changhua',120.5,23.95,'b'],['Chiayi',120.45,23.48,'b'],['Tainan',120.25,23.05,'b'],
+['Kaohsiung',120.35,22.68,'b'],['Pingtung',120.6,22.35,'b'],['Taitung',121.1,22.85,'b'],['Hualien',121.5,23.85,'b'],['Yilan',121.7,24.65,'b'],
+['Penghu',119.6,23.57,'b'],['Kinmen',118.37,24.45,'b'],['Matsu',119.95,26.17,'b'],
+['Xiamen',118.05,24.6,'r'],['Zhangzhou',117.55,24.35,'r'],['Quanzhou',118.5,25.0,'r'],['Putian',119.0,25.45,'r'],
+['Fuzhou',119.25,26.05,'r'],['Ningde',119.5,26.7,'r'],['Longyan',117.05,25.1,'r'],['Sanming',117.65,26.2,'r'],['Shantou',116.9,23.55,'r']
+].map(([name,lon,lat,own])=>({name,lon,lat,own}));
+
+const ISLANDS={Penghu:[119.3,119.8,23.15,23.85],Kinmen:[118.2,118.5,24.38,24.52],Matsu:[119.88,120.05,26.12,26.27]};
+function regionOf(lon,lat){
+  for(const k in ISLANDS){const b=ISLANDS[k];if(lon>b[0]&&lon<b[1]&&lat>b[2]&&lat<b[3])return R.findIndex(r=>r.name===k)}
+  const taiwan=lon>119.9&&lat<25.4;
+  let best=-1,d=1e9;
+  R.forEach((r,i)=>{
+    if(ISLANDS[r.name]||(r.own==='b')!==taiwan)return;
+    const q=((r.lon-lon)*.91)**2+(r.lat-lat)**2;if(q<d){d=q;best=i}
+  });
+  return best;
+}
+
+async function start(){
+  const [dem,sat]=await Promise.all([
+    mosaic((z,x,y)=>`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,8),
+    mosaic((z,x,y)=>`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`,9)
+  ]);
+  const W=dem.width,px=dem.getContext('2d').getImageData(0,0,W,W).data;
+  const H=new Float32Array(W*W),reg=new Int8Array(W*W).fill(-1);
+  for(let i=0;i<W*W;i++){
+    H[i]=px[i*4]*256+px[i*4+1]+px[i*4+2]/256-32768;
+    if(H[i]>0.5)reg[i]=regionOf(pxToLon(i%W,W),pxToLat(i/W|0,W));
+  }
+
+  const renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+  document.body.appendChild(renderer.domElement);
+  const scene=new THREE.Scene();scene.background=new THREE.Color(0x06121b);
+  const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.05,60);
+
+  const SEG=384,geo=new THREE.PlaneGeometry(SIZE,SIZE,SEG,SEG);geo.rotateX(-Math.PI/2);
+  const pos=geo.attributes.position;
+  const heightAt=(x,y)=>Math.max(0,H[Math.min(W-1,y|0)*W+Math.min(W-1,x|0)])/METERS*EXAG;
+  for(let i=0;i<pos.count;i++)
+    pos.setY(i,heightAt((pos.getX(i)/SIZE+.5)*(W-1),(pos.getZ(i)/SIZE+.5)*(W-1)));
+  geo.computeVertexNormals();
+
+  const tex=c=>{const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t};
+  const terrain=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:tex(sat)}));
+  scene.add(terrain,new THREE.AmbientLight(0xffffff,1.4));
+  const sun=new THREE.DirectionalLight(0xfff1dd,2.2);sun.position.set(-3,2,-1);scene.add(sun);
+
+  const over=document.createElement('canvas');over.width=over.height=W;
+  const og=over.getContext('2d'),img=og.createImageData(W,W),overTex=tex(over);
+  function paint(){
+    const d=img.data;
+    for(let i=0;i<W*W;i++){
+      const r=reg[i];if(r<0){d[i*4+3]=0;continue}
+      const edge=(i%W<W-1&&reg[i+1]>=0&&reg[i+1]!==r)||(i<W*(W-1)&&reg[i+W]>=0&&reg[i+W]!==r);
+      const c=edge?[255,255,255]:R[r].own==='r'?[216,60,52]:[44,112,220];
+      d[i*4]=c[0];d[i*4+1]=c[1];d[i*4+2]=c[2];d[i*4+3]=edge?255:170;
+    }
+    og.putImageData(img,0,0);overTex.needsUpdate=true;
+  }
+  paint();
+  const overMat=new THREE.MeshBasicMaterial({map:overTex,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  scene.add(new THREE.Mesh(geo,overMat));
+
+  const toWorld=(lon,lat)=>{const x=lonToPx(lon,W),y=latToPx(lat,W);return new THREE.Vector3((x/W-.5)*SIZE,heightAt(x,y)+.01,(y/W-.5)*SIZE)};
+  const labels=R.map(r=>{const e=document.createElement('div');e.className='lbl';e.textContent=r.name;document.body.appendChild(e);return{e,p:toWorld(r.lon,r.lat)}});
+
+  const controls=new MapControls(camera,renderer.domElement);
+  controls.enableDamping=true;controls.minDistance=.35;controls.maxDistance=9;controls.maxPolarAngle=1.25;
+  const center=toWorld(119.9,24.2);center.y=0;
+  function topView(){controls.target.copy(center);camera.position.set(center.x,6.5,center.z+.01);controls.update()}
+  topView();
+
+  let show=true;
+  document.getElementById('reg').onclick=e=>{show=!show;e.target.textContent='Regioni: '+(show?'sì':'no')};
+  document.getElementById('top').onclick=topView;
+
+  // Tocco breve su una regione: cambia colore (solo per prova)
+  const ray=new THREE.Raycaster(),fingers=new Set();let down=null;
+  const el=renderer.domElement;
+  el.addEventListener('pointerdown',e=>{fingers.add(e.pointerId);down=fingers.size===1?{x:e.clientX,y:e.clientY}:null});
+  el.addEventListener('pointercancel',e=>{fingers.delete(e.pointerId);down=null});
+  el.addEventListener('pointerup',e=>{
+    fingers.delete(e.pointerId);
+    if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>8)return;
+    ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:-e.clientY/innerHeight*2+1},camera);
+    const hit=ray.intersectObject(terrain)[0];if(!hit)return;
+    const i=Math.min(W-1,(1-hit.uv.y)*W|0)*W+Math.min(W-1,hit.uv.x*W|0),r=reg[i];
+    if(r<0){info.textContent='Mare';return}
+    R[r].own=R[r].own==='r'?'b':'r';paint();
+    info.textContent=R[r].name+': ora '+(R[r].own==='r'?'rossa':'blu');
+  });
+
+  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+  info.textContent='Un dito: sposta. Due dita: zoom, rotazione, inclinazione. Tocca una regione.';
+
+  const v=new THREE.Vector3();
+  renderer.setAnimationLoop(()=>{
+    controls.update();
+    const dist=camera.position.distanceTo(controls.target);
+    // Da lontano colori pieni, da vicino si vede il terreno
+    overMat.opacity=show?THREE.MathUtils.clamp((dist-.6)/3,.25,1):0;
+    for(const l of labels){
+      v.copy(l.p).project(camera);
+      const vis=v.z<1&&(dist<4.5||['Taipei','Taichung','Kaohsiung','Hualien','Xiamen','Fuzhou'].includes(l.e.textContent));
+      l.e.style.display=vis?'':'none';
+      l.e.style.left=(v.x+1)/2*innerWidth+'px';l.e.style.top=(1-v.y)/2*innerHeight+'px';
+    }
+    renderer.render(scene,camera);
+  });
+}
+start().catch(e=>info.textContent='Errore: '+e.message);
+</script>
+</body>
+</html>
